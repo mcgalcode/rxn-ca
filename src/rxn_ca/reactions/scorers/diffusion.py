@@ -11,7 +11,7 @@ from rxn_network.thermo.chempot_diagram import ChemicalPotentialDiagram
 from ...phases.gasses import DEFAULT_GASES
 from ...phases.solid_phase_set import SolidPhaseSet
 from ...utilities.transport import TransportDatabase
-from .core import KB, Na, BasicScore, erf, softplus, tamman_score_softplus
+from .core import KB, Na, BasicScore, erf, onset_ratio, softplus, tamman_score_softplus
 
 
 class DiffusionScorer(BasicScore):
@@ -26,7 +26,7 @@ class DiffusionScorer(BasicScore):
         scale_factor: Scales flux contribution (default 5e12).
         chemsys: Chemical system string for transport data.
         self_diffusion: If True, use self Onsager tensor for fluxes.
-        tamman_factor: Multiplier on T/Tm for onset factor.
+        tamman_factor: Multiplier on the onset argument (2/3) T/T* (see core.onset_ratio).
         mode: How to pick chemical-potential distance between reactant domains ('min'|'max'|'mean').
     """
 
@@ -62,16 +62,13 @@ class DiffusionScorer(BasicScore):
     def score(self, reaction: ComputedReaction):
         dG = reaction.energy_per_atom
 
-        phases = [c.reduced_formula for c in reaction.reactants]
-        non_gasses = [p for p in phases if p not in DEFAULT_GASES]
-        mps = [self.phase_set.get_melting_point(p) for p in non_gasses]
-        min_mp = np.min(mps)
-
         system_factor = (
             1 / self.precursor_size**2 / self.scale_factor / Na / KB / self.temp
         )
 
-        onset_factor = tamman_score_softplus(self.temp / min_mp * self.tamman_factor)
+        onset_factor = tamman_score_softplus(
+            onset_ratio(self.phase_set, reaction, self.temp, DEFAULT_GASES) * self.tamman_factor
+        )
 
         if dG > 0.01:
             return erf(dG) * onset_factor

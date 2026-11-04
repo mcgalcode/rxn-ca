@@ -37,6 +37,100 @@ def erf(x):
     return 0.5 * (1 + math.erf(-35 * (x + 0.03)))
 
 
+# Precursor Genome onset model (Walters, McDermott et al., "Beyond the Tammann rule", Model 1):
+# a log-normal accelerated-failure-time fit of the reaction onset temperature of a precursor pair,
+#     ln T*[degC] = b0 + b1 * min(T_ref)[degC] + b2 * max(T_ref) / min(T_ref) + b3 * dE_rxn[eV/atom]
+# with T_ref the (proxy) reference temperatures of the solid reactants and dE_rxn the reaction energy at
+# the Tammann temperature, 2/3 of the lowest reference temperature (see pgo_reference_temperatures). T* is the median predicted
+# onset; the log-normal scale is PGO_SIGMA. The fit uses temperatures in degC, so melting points (K) are
+# converted before the features are formed.
+PGO_B0 = 5.303
+PGO_B1 = 0.00051
+PGO_B2 = 0.221
+PGO_B3 = 2.473
+PGO_SIGMA = 0.493
+TAMMANN_FRACTION = 2 / 3
+_C_TO_K = 273.15
+
+
+def pgo_onset_temperature(melting_points, energy_per_atom: float) -> float:
+    """Predicted onset temperature T* (K) of a reaction (Precursor Genome Model 1).
+
+    melting_points: (proxy) reference temperatures (K) of the reaction's solid reactants.
+    energy_per_atom: reaction energy at the Tammann temperature, eV/atom.
+    """
+    t_min = min(melting_points) - _C_TO_K
+    t_max = max(melting_points) - _C_TO_K
+    if t_min <= 0:
+        raise ValueError(f"onset model needs reactant melting points above 0 degC, got {min(melting_points)} K")
+    mu = PGO_B0 + PGO_B1 * t_min + PGO_B2 * t_max / t_min + PGO_B3 * energy_per_atom
+    return math.exp(mu) + _C_TO_K
+
+
+def reaction_energy_at(rxn: ComputedReaction, temp: float) -> float:
+    """Reaction energy (eV/atom) of rxn with its entries moved to temperature temp (K).
+
+    Any shift applied to rxn.energy_per_atom on top of its entries' energies (e.g. an energy perturbation
+    for UQ) is carried over unchanged.
+    """
+    missing = [e.composition.reduced_formula for e in rxn.entries if not hasattr(e, "get_new_temperature")]
+    if missing:
+        raise ValueError(f"cannot evaluate the reaction energy at {temp:.0f} K: entries for {missing} have no "
+                         "temperature dependence (use rxn_network Gibbs / experimental entries)")
+    moved = ComputedReaction([e.get_new_temperature(temp) for e in rxn.entries], rxn.coefficients)
+    shift = rxn.energy_per_atom - rxn.energy / rxn.num_atoms
+    return moved.energy_per_atom + shift
+
+
+_PGO_TABLE = None
+
+
+def pgo_reference_temperatures() -> dict:
+    """formula -> (t_ref, t_ref_proxy) in K, from reactions/pgo_reference_temperatures.json.
+
+    t_ref is the precursor's first thermally accessible transition (sets the Tammann temperature);
+    t_ref_proxy is what the onset model's melting-point features use.
+    """
+    global _PGO_TABLE
+    if _PGO_TABLE is None:
+        import json
+        from importlib.resources import files
+
+        from ...phases.solid_phase_set import process_composition
+
+        raw = json.loads(files("rxn_ca.reactions").joinpath("pgo_reference_temperatures.json").read_text())
+        _PGO_TABLE = {process_composition(f): (v["t_ref"] + _C_TO_K, v["t_ref_proxy"] + _C_TO_K)
+                      for f, v in raw["entries"].items()}
+    return _PGO_TABLE
+
+
+def reference_temperatures(phase_set: SolidPhaseSet, phase: str):
+    """(t_ref, t_ref_proxy) in K for a solid phase: the Precursor Genome table if it lists the phase,
+    else the phase set's melting point for both."""
+    table = pgo_reference_temperatures()
+    if phase in table:
+        return table[phase]
+    mp = phase_set.get_melting_point(phase)
+    return mp, mp
+
+
+def onset_ratio(phase_set: SolidPhaseSet, rxn: ComputedReaction, temp: float, gases=None) -> float:
+    """The scorers' onset argument: (2/3) * T / T*.
+
+    T* is the predicted onset temperature (pgo_onset_temperature) from the reactants' proxy reference
+    temperatures and the reaction energy at the Tammann temperature, 2/3 of the lowest reference temperature.
+    Reference temperatures come from the Precursor Genome table, else the phase set's melting points.
+    The factor 2/3 puts T = T* where T / T_m = 2/3 used to be, so the existing onset functions (written for
+    T / T_m) switch on at T*.
+    """
+    gases = phase_set.gas_phases if gases is None else gases
+    solids = [c.reduced_formula for c in rxn.reactants if c.reduced_formula not in gases]
+    refs = [reference_temperatures(phase_set, p) for p in solids]
+    t_tammann = TAMMANN_FRACTION * min(r[0] for r in refs)
+    t_star = pgo_onset_temperature([r[1] for r in refs], reaction_energy_at(rxn, t_tammann))
+    return TAMMANN_FRACTION * temp / t_star
+
+
 class BasicScore(ABC):
     def __init__(self, phase_set: SolidPhaseSet, temp: Optional[int] = None):
         self.phases = phase_set
@@ -60,7 +154,7 @@ class TammanHuttigScoreExponential(BasicScore):
 
         if len(non_gasses) < len(phases):
             return huttig_score_exp(self.temp / min_mp) * delta_g_adjustment
-        return tamman_score_exp(self.temp / min_mp) * delta_g_adjustment
+        return tamman_score_exp(onset_ratio(self.phases, rxn, self.temp, DEFAULT_GASES)) * delta_g_adjustment
 
 
 class TammanHuttigScoreSoftplus(BasicScore):
@@ -76,7 +170,7 @@ class TammanHuttigScoreSoftplus(BasicScore):
 
         if len(non_gasses) < len(phases):
             return huttig_score_softplus(self.temp / min_mp) * delta_g_adjustment
-        return tamman_score_softplus(self.temp / min_mp) * delta_g_adjustment
+        return tamman_score_softplus(onset_ratio(self.phases, rxn, self.temp, DEFAULT_GASES)) * delta_g_adjustment
 
 
 class TammanHuttigScoreErf(BasicScore):
@@ -92,7 +186,7 @@ class TammanHuttigScoreErf(BasicScore):
 
         if len(non_gasses) == 1:
             return huttig_score_softplus(self.temp / min_mp) * delta_g_adjustment
-        return tamman_score_softplus(self.temp / min_mp) * delta_g_adjustment
+        return tamman_score_softplus(onset_ratio(self.phases, rxn, self.temp)) * delta_g_adjustment
 
 
 class GibbsErfScore(BasicScore):
@@ -104,13 +198,8 @@ class TammanScore(BasicScore):
     # https://en.wikipedia.org/wiki/Tammann_and_H%C3%BCttig_temperatures
 
     def score(self, rxn: ComputedReaction):
-        phases = [c.reduced_formula for c in rxn.reactants]
-        non_gasses = [p for p in phases if p not in self.phases.gas_phases]
-        mps = [self.phases.get_melting_point(p) for p in non_gasses]
-        min_mp = min(mps)
-
         delta_g_adjustment = erf(rxn.energy_per_atom)
-        return tamman_score_softplus(self.temp / min_mp) * delta_g_adjustment
+        return tamman_score_softplus(onset_ratio(self.phases, rxn, self.temp)) * delta_g_adjustment
 
 
 class ConstantScore(BasicScore):
@@ -120,13 +209,8 @@ class ConstantScore(BasicScore):
 
 class TammanTightLinear(BasicScore):
     def score(self, rxn: ComputedReaction):
-        phases = [c.reduced_formula for c in rxn.reactants]
-        non_gasses = [p for p in phases if p not in self.phases.gas_phases]
-        mps = [self.phases.get_melting_point(p) for p in non_gasses]
-        min_mp = min(mps)
-
         def _score(x):
             return 1 / 2 * (1 + math.erf(20 * (x - 0.6))) * (1 / 0.6 * x)
 
         delta_g_adjustment = erf(rxn.energy_per_atom)
-        return _score(self.temp / min_mp) * delta_g_adjustment
+        return _score(onset_ratio(self.phases, rxn, self.temp)) * delta_g_adjustment
