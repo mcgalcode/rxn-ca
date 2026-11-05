@@ -1,5 +1,5 @@
 {
-  "_description": "Reference temperatures (degC) for the Precursor Genome onset model (rxn_ca.reactions.scorers.core.pgo_onset_temperature). t_ref: first thermally accessible transition of the precursor (Walters et al., The Precursor Genome, arXiv:2607.09903, Table 1), used for the Tammann temperature. t_ref_proxy: the value used in the onset-model features; equal to t_ref for precursors that melt and for carbonates (decomposition temperature), and the melting point of the decomposition / reduction product for the other precursors that transform before melting (the five named in the onset paper, plus our reconstruction for the rest; the paper's Table S4 was not available). Hydrates are listed under their anhydrous formula. Phases not listed fall back to the phase set's melting points.",
+  "_description": "Reference temperatures (degC) for the Precursor Genome onset model (rxn_ca.reactions.scorers.core.pgo_onset_temperature). t_ref: first thermally accessible transition of the precursor (Walters et al., The Precursor Genome, arXiv:2607.09903, Table 1), used for the Tammann temperature. t_ref_proxy: the value used in the onset-model features; equal to t_ref for precursors that melt and for the carbonates, and the melting point of the decomposition / reduction product for the other precursors that transform before melting (the five named in the onset paper, plus our reconstruction for the rest; the paper's Table S4 was not available). Hydrates are listed under their anhydrous formula. Phases not listed fall back to the phase set's melting points.",
   "entries": {
     "Ag2O":     {"t_ref": 280,  "t_ref_proxy": 961.8, "transition": "decomposition -> Ag", "proxy_source": "Ag melting point"},
     "Al(OH)3":  {"t_ref": 300,  "t_ref_proxy": 2072,  "transition": "dehydration -> Al2O3", "proxy_source": "named in onset paper"},
@@ -39,7 +39,7 @@
     "Sb2O3":    {"t_ref": 655,  "t_ref_proxy": 655,   "transition": "melting"},
     "SiO2":     {"t_ref": 1710, "t_ref_proxy": 1710,  "transition": "melting"},
     "SnO2":     {"t_ref": 1630, "t_ref_proxy": 1630,  "transition": "melting"},
-    "SrCO3":    {"t_ref": 1100, "t_ref_proxy": 1100,  "transition": "carbonate decomposition in air (data sheets 1075-1100 degC; Table 1 lists 1494, the melting point under CO2 pressure)"},
+    "SrCO3":    {"t_ref": 1494, "t_ref_proxy": 1494,  "transition": "Table 1 value, as used in the paper (melting point under CO2 pressure; decomposition in air is ~1075-1100 degC)"},
     "TiO2":     {"t_ref": 1843, "t_ref_proxy": 1843,  "transition": "melting"},
     "V2O3":     {"t_ref": 1940, "t_ref_proxy": 1940,  "transition": "melting"},
     "V2O5":     {"t_ref": 690,  "t_ref_proxy": 690,   "transition": "melting"},
