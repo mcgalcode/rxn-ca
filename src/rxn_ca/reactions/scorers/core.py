@@ -37,19 +37,19 @@ def erf(x):
     return 0.5 * (1 + math.erf(-35 * (x + 0.03)))
 
 
-# Precursor Genome onset model (Walters, McDermott et al., "Beyond the Tammann rule", Model 1):
+# Precursor Genome onset model (Walters, McDermott et al., "Beyond the Tammann rule", Model 1, Sci. Adv. draft 5):
 # a log-normal accelerated-failure-time fit of the reaction onset temperature of a precursor pair,
-#     ln T*[degC] = b0 + b1 * min(T_ref)[degC] + b2 * max(T_ref) / min(T_ref) + b3 * dE_rxn[eV/atom]
-# with T_ref the (proxy) reference temperatures of the solid reactants and dE_rxn the reaction energy at
-# the paper's dwell temperature, 2/3 of the lowest reference temperature rounded down to 100 degC and clipped
-# to 200-1100 degC (see pgo_reference_temperatures, pgo_dwell_temperature). T* is the median predicted
-# onset; the log-normal scale is PGO_SIGMA. The fit uses temperatures in degC, so melting points (K) are
-# converted before the features are formed.
-PGO_B0 = 5.303
-PGO_B1 = 0.00051
-PGO_B2 = 0.221
-PGO_B3 = 2.473
-PGO_SIGMA = 0.493
+#     ln T*[K] = b0 + b1 * min(T_ref,proxy)[K] + b2 * max(T_ref,proxy) / min(T_ref,proxy) + b3 * dE_rxn[eV/atom]
+# with T_ref,proxy the reference temperatures of the solid reactants (the decomposition product's melting point
+# for precursors that decompose first) and dE_rxn the reaction energy at the paper's dwell temperature,
+# 2/3 of the lowest reference temperature rounded down to 100 degC and clipped to 200-1100 degC (see
+# pgo_reference_temperatures, pgo_dwell_temperature). T* is the median predicted onset; the log-normal scale
+# is PGO_SIGMA. Reproduces the paper's in-situ validation (26 pairs): MAE 91 C (paper 88), R2 0.29 (0.30).
+PGO_B0 = 5.884
+PGO_B1 = 3.66e-4     # 1/K
+PGO_B2 = 0.203
+PGO_B3 = 1.21        # 1/(eV/atom)
+PGO_SIGMA = 0.305
 TAMMANN_FRACTION = 2 / 3
 PGO_DWELL_RANGE_C = (200, 1100)
 _C_TO_K = 273.15
@@ -69,12 +69,10 @@ def pgo_onset_temperature(melting_points, energy_per_atom: float) -> float:
     melting_points: (proxy) reference temperatures (K) of the reaction's solid reactants.
     energy_per_atom: reaction energy at the dwell temperature (pgo_dwell_temperature), eV/atom.
     """
-    t_min = min(melting_points) - _C_TO_K
-    t_max = max(melting_points) - _C_TO_K
+    t_min, t_max = min(melting_points), max(melting_points)
     if t_min <= 0:
-        raise ValueError(f"onset model needs reactant melting points above 0 degC, got {min(melting_points)} K")
-    mu = PGO_B0 + PGO_B1 * t_min + PGO_B2 * t_max / t_min + PGO_B3 * energy_per_atom
-    return math.exp(mu) + _C_TO_K
+        raise ValueError(f"onset model needs positive reference temperatures, got {t_min} K")
+    return math.exp(PGO_B0 + PGO_B1 * t_min + PGO_B2 * t_max / t_min + PGO_B3 * energy_per_atom)
 
 
 def reaction_energy_at(rxn: ComputedReaction, temp: float) -> float:

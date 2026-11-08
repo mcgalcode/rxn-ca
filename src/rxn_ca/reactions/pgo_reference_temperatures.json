@@ -1,13 +1,13 @@
 {
-  "_description": "Reference temperatures (degC) for the Precursor Genome onset model (rxn_ca.reactions.scorers.core.pgo_onset_temperature). t_ref: first thermally accessible transition of the precursor (Walters et al., The Precursor Genome, arXiv:2607.09903, Table 1), used for the Tammann temperature. t_ref_proxy: the value used in the onset-model features; equal to t_ref for precursors that melt and for the carbonates, and the melting point of the decomposition / reduction product for the other precursors that transform before melting (the five named in the onset paper, plus our reconstruction for the rest; the paper's Table S4 was not available). Hydrates are listed under their anhydrous formula. Phases not listed fall back to the phase set's melting points.",
+  "_description": "Reference temperatures (degC) for the Precursor Genome onset model (rxn_ca.reactions.scorers.core.pgo_onset_temperature). t_ref: first thermally accessible transition of the precursor (Walters et al., The Precursor Genome, arXiv:2607.09903, Table 1), used for the Tammann temperature. t_ref_proxy: the value used in the onset-model features; equal to t_ref for precursors that melt, and the melting point of the decomposition / reduction product for the other precursors that transform before melting (the seven named in the onset paper: CaCO3, BaCO3, MnO2, Mn2O3, Al(OH)3 and their products, plus our reconstruction for the rest; the paper's Table S4 lists only t_ref). Hydrates are listed under their anhydrous formula. Phases not listed fall back to the phase set's melting points.",
   "entries": {
     "Ag2O":     {"t_ref": 280,  "t_ref_proxy": 961.8, "transition": "decomposition -> Ag", "proxy_source": "Ag melting point"},
     "Al(OH)3":  {"t_ref": 300,  "t_ref_proxy": 2072,  "transition": "dehydration -> Al2O3", "proxy_source": "named in onset paper"},
     "B(OH)3":   {"t_ref": 171,  "t_ref_proxy": 450,   "transition": "dehydration -> B2O3", "proxy_source": "B2O3 melting point (CRC)"},
-    "BaCO3":    {"t_ref": 811,  "t_ref_proxy": 811,   "transition": "carbonate (Table 1 value)"},
+    "BaCO3":    {"t_ref": 811,  "t_ref_proxy": 1923,  "transition": "decomposition -> BaO", "proxy_source": "named in onset paper (BaO melting point)"},
     "BaO2":     {"t_ref": 450,  "t_ref_proxy": 1923,  "transition": "O2 release -> BaO", "proxy_source": "BaO melting point"},
     "Bi2O3":    {"t_ref": 817,  "t_ref_proxy": 817,   "transition": "melting"},
-    "CaCO3":    {"t_ref": 825,  "t_ref_proxy": 825,   "transition": "carbonate decomposition"},
+    "CaCO3":    {"t_ref": 825,  "t_ref_proxy": 2613,  "transition": "decomposition -> CaO", "proxy_source": "named in onset paper (CaO melting point)"},
     "CoO":      {"t_ref": 1935, "t_ref_proxy": 1935,  "transition": "melting"},
     "Co3O4":    {"t_ref": 895,  "t_ref_proxy": 1935,  "transition": "reduction -> CoO", "proxy_source": "CoO, Table 1 value"},
     "Cr2O3":    {"t_ref": 2435, "t_ref_proxy": 2435,  "transition": "melting"},
