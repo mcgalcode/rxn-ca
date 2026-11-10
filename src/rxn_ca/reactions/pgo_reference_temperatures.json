@@ -41,6 +41,7 @@
     "SnO2":     {"t_ref": 1630, "t_ref_proxy": 1630,  "transition": "melting"},
     "SrCO3":    {"t_ref": 1494, "t_ref_proxy": 1494,  "transition": "Table 1 value, as used in the paper (melting point under CO2 pressure; decomposition in air is ~1075-1100 degC)"},
     "TiO2":     {"t_ref": 1843, "t_ref_proxy": 1843,  "transition": "melting"},
+    "Ta2O5":    {"t_ref": 1872, "t_ref_proxy": 1872,  "transition": "melting (CRC; not a Precursor Genome precursor)"},
     "V2O3":     {"t_ref": 1940, "t_ref_proxy": 1940,  "transition": "melting"},
     "V2O5":     {"t_ref": 690,  "t_ref_proxy": 690,   "transition": "melting"},
     "WO3":      {"t_ref": 1473, "t_ref_proxy": 1473,  "transition": "melting"},
