@@ -56,10 +56,10 @@ _C_TO_K = 273.15
 
 
 def pgo_dwell_temperature(t_ref_min: float) -> float:
-    """The Precursor Genome dwell temperature (K) for a lowest reference temperature t_ref_min (K):
-    100 * floor(2/3 * T_ref / 100) degC, clipped to 200-1100 degC. The onset model's reaction energy is
-    taken here."""
-    t_c = 100 * math.floor(TAMMANN_FRACTION * (t_ref_min - _C_TO_K) / 100)
+    """The Precursor Genome dwell temperature (K) for a lowest reference temperature t_ref_min (K): 2/3 of
+    t_ref_min in K, converted to degC and rounded down to 100 degC, clipped to 200-1100 degC. The onset model's
+    reaction energy is taken here."""
+    t_c = 100 * math.floor((TAMMANN_FRACTION * t_ref_min - _C_TO_K) / 100)
     return min(max(t_c, PGO_DWELL_RANGE_C[0]), PGO_DWELL_RANGE_C[1]) + _C_TO_K
 
 
