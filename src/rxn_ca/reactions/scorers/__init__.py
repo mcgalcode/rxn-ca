@@ -20,7 +20,10 @@ from .core import (
     TammanScore,
     TammanTightLinear,
     erf,
+    pgo_score_softplus,
+    scaled_linear,
     onset_ratio,
+    onset_temperature,
     pgo_dwell_temperature,
     pgo_onset_temperature,
     pgo_reference_temperatures,
@@ -32,13 +35,16 @@ from .core import (
     tamman_score_exp,
     tamman_score_softplus,
 )
-from .diffusion import DiffusionScorer, mu_distance
+from .diffusion import DiffusionScorer, PGOScorer, mu_distance
 
 
 def score_rxns(
     reactions: ReactionSet, scorer: BasicScore, phase_set: Optional[SolidPhaseSet] = None
 ):
     scored_reactions = []
+
+    if hasattr(scorer, "prepare"):          # scorers that need the whole reaction set at this temperature (PGOScorer)
+        scorer.prepare(reactions.get_rxns())
 
     for rxn in tqdm(
         reactions.get_rxns(), desc=f"Scoring reactions... at temp {scorer.temp}"
@@ -60,6 +66,7 @@ __all__ = [
     "BasicScore",
     "ConstantScore",
     "DiffusionScorer",
+    "PGOScorer",
     "GibbsErfScore",
     "TammanHuttigScoreErf",
     "TammanHuttigScoreExponential",
@@ -67,7 +74,10 @@ __all__ = [
     "TammanScore",
     "TammanTightLinear",
     "erf",
+    "pgo_score_softplus",
+    "scaled_linear",
     "onset_ratio",
+    "onset_temperature",
     "pgo_dwell_temperature",
     "pgo_onset_temperature",
     "pgo_reference_temperatures",

@@ -25,6 +25,7 @@ setup(
             "py.typed",
             "phases/*.csv",
             "phases/transport_db/*.json",
+            "reactions/*.json",
         ],
     },
     scripts=["bin/react", "bin/enumerate", "bin/build-library"],
