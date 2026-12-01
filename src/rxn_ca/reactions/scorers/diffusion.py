@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import warnings
 from typing import Optional
 
 import numpy as np
@@ -12,7 +11,7 @@ from rxn_network.thermo.chempot_diagram import ChemicalPotentialDiagram
 from ...phases.gasses import DEFAULT_GASES
 from ...phases.solid_phase_set import SolidPhaseSet
 from ...utilities.transport import TransportDatabase
-from ..onset import onset_temperature, pgo_reference_temperatures, reference_temperatures
+from ..onset import onset_temperature, reference_temperatures
 from .core import KB, Na, BasicScore, erf, onset_ratio, pgo_score_softplus, scaled_linear, softplus, tamman_score_softplus
 
 
@@ -130,24 +129,32 @@ class DiffusionScorer(BasicScore):
         return score if score < 20 else 20
 
 
+# log10 gap between the phase-only flux reference and the median K_D of the favourable reactions, averaged over the
+# in-situ XRD benchmark systems (13 systems, 800-1373 K, self tensor; scatter 0.4 decades).
+FLUX_REF_OFFSET = -0.6
+
+
 class PGOScorer(BasicScore):
     """Precursor Genome onset x linear driving-force gate x relative ionic flux.
 
-        score = pgo_score_softplus(T / T*) x scaled_linear(dG) x (K_D / K_D,med) ** alpha
+        score = pgo_score_softplus(T / T*) x scaled_linear(dG) x (K_D / K_ref) ** alpha
 
-    T*       Precursor Genome onset temperature (rxn_ca.reactions.onset.onset_temperature). Reactions with one solid
-             reactant (decompositions, transformations) are not covered by the pairwise model: a tabulated precursor
-             gets T* = its t_ref (e.g. CaCO3 825 C); an intermediate (any other phase that some >= 2-solid reaction
-             forms) gets the lowest T* of the reactions that form it; anything else its melting point.
+    Every factor depends only on the reaction and on what the scorer is built with (phase set, entries, transport
+    data, temperature), so reactions can be scored one at a time.
+
+    T*       Two or more solid reactants: Precursor Genome onset temperature (rxn_ca.reactions.onset.onset_temperature).
+             One solid reactant (decompositions, transformations): that solid's t_ref if the reference table lists it
+             (e.g. CaCO3 825 C), else its melting point.
     K_D      flux through the product's amorphous interphase: J = L . dmu (dmu = chemical-potential distance between
              the reactants' stability domains, `mode`), K_D = max over solid products of
              sum_i |J_i| / n_i x coeff / sum(product coeffs), with n_i the atoms of species i per formula unit and the
-             product coefficients including gases (so routes that release more gas weigh less). No volume, scale
-             factor, gate, floor or cap. If a product has no transport data the reaction's flux factor is 1 and it
-             is left out of K_D,med.
-    K_D,med  median K_D over the favourable reactions (dG < `favourable`) with transport data at this temperature.
-             Needs prepare(rxns), which score_rxns calls; without it the flux factor is 1 (with a warning).
-    alpha    0 drops the flux term (onset x gate only).
+             product coefficients including gases (so routes that release more gas weigh less).
+             If a product has no transport data, the reaction's flux factor is 1.
+    K_ref    10 ** flux_ref_offset x the median, over the phase set's solids with transport data, of
+             sum_i |J_i| / n_i at unit dmu (1 eV on every element of the chemical system). It is built from the phases
+             and the transport data the scorer is given, not from the reactions. With no transport data at all the
+             flux factor is 1 (onset x gate).
+    alpha    0 drops the flux term.
 
     Args:
         phase_set: Phase set (volumes, melting points).
@@ -156,18 +163,20 @@ class PGOScorer(BasicScore):
         chemsys: Chemical system for the transport data (default: the entries').
         transport_db: TransportDatabase to use instead of TransportDatabase.from_chemsys(chemsys).
         transport_interpolation: interpolation of the bundled transport data when transport_db is not given
-            ('arrhenius' (default, as in the benchmark) | 'nearest'; see TransportDatabase).
+            ('arrhenius' (default) | 'nearest'; see TransportDatabase).
         self_diffusion: Use the self (diagonal) Onsager tensor (default) or the full tensor.
         mode: Chemical-potential distance between the reactant domains ('min' | 'max' | 'mean').
-        alpha: Power on K_D / K_D,med (default 1).
+        alpha: Power on K_D / K_ref (default 1).
         gate_scale: dG at which the gate is 1 (eV/atom, default 0.15).
         onset_center, onset_k: pgo_score_softplus parameters (default 1.30, 28).
-        dwell_from_proxy: onset_temperature option (default True, as in the benchmark).
-        favourable: dG cut (eV/atom) for the reactions that set K_D,med (default -0.01).
+        dwell_from_proxy: onset_temperature option (default True).
+        flux_ref_offset: log10 offset of K_ref (default FLUX_REF_OFFSET = -0.6, which puts K_ref at the typical K_D
+            of favourable reactions on the XRD benchmark).
 
     The K_D form (1 / n_i, product weight with gases) was chosen on the in-situ XRD benchmark (28 runs) and the
     Ba-Ti-O reactions of the ion-correlations paper; the paper's Eq. 7 has x V / n_i instead (with the volume per atom
-    nearly constant, the two differ by about 1 / N, N = atoms per formula unit).
+    nearly constant, the two differ by about 1 / N, N = atoms per formula unit). On the benchmark, K_ref gives the same
+    end states and onset / sequence metrics within one run as normalising by the median K_D of the reaction set.
     """
 
     def __init__(
@@ -185,7 +194,7 @@ class PGOScorer(BasicScore):
         onset_center: float = 1.30,
         onset_k: float = 28.0,
         dwell_from_proxy: bool = True,
-        favourable: float = -0.01,
+        flux_ref_offset: float = FLUX_REF_OFFSET,
     ):
         self.phase_set = phase_set
         self.phases = phase_set
@@ -201,22 +210,24 @@ class PGOScorer(BasicScore):
         self.onset_center = onset_center
         self.onset_k = onset_k
         self.dwell_from_proxy = dwell_from_proxy
-        self.favourable = favourable
-        self._flux: dict = {}
-        self._flux_ref: Optional[float] = None
-        self._intermediate_tstar: dict = {}
-        self._warned = False
+        self.flux_ref_offset = flux_ref_offset
+        self.flux_ref = self.flux_reference()
 
-    # --- pieces ------------------------------------------------------------------------------------------------
-    @staticmethod
-    def _key(rxn: ComputedReaction) -> str:
-        return str(rxn)
-
-    def _solids(self, rxn: ComputedReaction) -> list:
-        return [c.reduced_formula for c in rxn.reactants if c.reduced_formula not in DEFAULT_GASES]
+    def flux_reference(self) -> Optional[float]:
+        """K_ref (see the class docstring); None if no solid of the phase set has transport data."""
+        els = self.chem_pot_diagram.chemical_system.split("-")
+        k = []
+        for p in self.phase_set.phases:
+            if p in DEFAULT_GASES or p not in self.transport_db.available_formulas:
+                continue
+            comp = Composition(p)
+            J = self.transport_db.compute_fluxes(formula=comp.reduced_formula, temperature=float(self.temp),
+                                                 mu={e: 1.0 for e in els}, self_transport=self.self_diffusion)
+            k.append(sum(abs(J[sp]) / comp[sp] for sp in J if comp[sp] > 0))
+        return 10 ** self.flux_ref_offset * float(np.median(k)) if k else None
 
     def flux(self, rxn: ComputedReaction) -> float:
-        """Raw K_D of rxn (nan if it cannot be computed)."""
+        """K_D of rxn (nan if it cannot be computed or a product has no transport data)."""
         if len(rxn.reactants) > 1:
             reac = {c.reduced_formula: v for c, v in rxn.reactant_coeffs.items()}
             prod = {c.reduced_formula: v for c, v in rxn.product_coeffs.items()}
@@ -234,61 +245,24 @@ class PGOScorer(BasicScore):
                 continue
             comp = Composition(p)
             if comp.reduced_formula not in self.transport_db.available_formulas:
-                return float("nan")                     # no transport data: flux factor 1, not in K_D,med
+                return float("nan")
             J = self.transport_db.compute_fluxes(formula=comp.reduced_formula, temperature=float(self.temp), mu=mu,
                                                  self_transport=self.self_diffusion)
             out.append(sum(abs(J[sp]) / comp[sp] for sp in J if comp[sp] > 0) * coeff / norm)
         return float(max(out)) if out else float("nan")
 
+    def flux_factor(self, rxn: ComputedReaction) -> float:
+        if self.alpha == 0 or self.flux_ref is None:
+            return 1.0
+        f = self.flux(rxn)
+        return (f / self.flux_ref) ** self.alpha if (np.isfinite(f) and f > 0) else 1.0
+
     def onset_temperature(self, rxn: ComputedReaction) -> float:
-        """T* (K), with the one-solid rule (see the class docstring)."""
-        solids = self._solids(rxn)
+        """T* (K): the pairwise PGO model for >= 2 solid reactants, else the solid's t_ref (or melting point)."""
+        solids = [c.reduced_formula for c in rxn.reactants if c.reduced_formula not in DEFAULT_GASES]
         if len(solids) >= 2:
             return onset_temperature(self.phase_set, rxn, DEFAULT_GASES, self.dwell_from_proxy)
-        p = solids[0]
-        if p not in pgo_reference_temperatures() and p in self._intermediate_tstar:
-            return self._intermediate_tstar[p]
-        return reference_temperatures(self.phase_set, p)[0]
-
-    # --- scorer ------------------------------------------------------------------------------------------------
-    def prepare(self, rxns) -> None:
-        """Flux of every reaction at this temperature, K_D,med, and the intermediates' T* (lowest forming T*)."""
-        rxns = list(rxns)
-        self._flux = {}
-        for r in rxns:
-            try:
-                self._flux[self._key(r)] = self.flux(r)
-            except Exception:  # noqa: BLE001  (missing domain / transport data -> neutral factor)
-                self._flux[self._key(r)] = float("nan")
-        good = [self._flux[self._key(r)] for r in rxns
-                if r.energy_per_atom < self.favourable and np.isfinite(self._flux[self._key(r)]) and self._flux[self._key(r)] > 0]
-        self._flux_ref = float(np.median(good)) if good else 1.0
-        self._intermediate_tstar = {}
-        for r in rxns:
-            if len(self._solids(r)) < 2:
-                continue
-            try:
-                ts = onset_temperature(self.phase_set, r, DEFAULT_GASES, self.dwell_from_proxy)
-            except ValueError:
-                continue
-            for c in r.products:
-                f = c.reduced_formula
-                if f not in DEFAULT_GASES:
-                    self._intermediate_tstar[f] = min(self._intermediate_tstar.get(f, float("inf")), ts)
-
-    def flux_factor(self, rxn: ComputedReaction) -> float:
-        if self.alpha == 0:
-            return 1.0
-        if self._flux_ref is None:
-            if not self._warned:
-                warnings.warn("PGOScorer.prepare(rxns) was not called: flux factor set to 1 (onset x gate only)")
-                self._warned = True
-            return 1.0
-        f = self._flux.get(self._key(rxn))
-        if f is None:
-            f = self.flux(rxn)
-        rel = f / self._flux_ref if (np.isfinite(f) and f > 0) else 1.0
-        return rel ** self.alpha
+        return reference_temperatures(self.phase_set, solids[0])[0]
 
     def score(self, rxn: ComputedReaction):
         gate = scaled_linear(rxn.energy_per_atom, self.gate_scale)

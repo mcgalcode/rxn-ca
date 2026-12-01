@@ -43,9 +43,6 @@ def score_rxns(
 ):
     scored_reactions = []
 
-    if hasattr(scorer, "prepare"):          # scorers that need the whole reaction set at this temperature (PGOScorer)
-        scorer.prepare(reactions.get_rxns())
-
     for rxn in tqdm(
         reactions.get_rxns(), desc=f"Scoring reactions... at temp {scorer.temp}"
     ):
