@@ -282,7 +282,8 @@ def run_simulation(
             raise ValueError("chemical_system required when reaction_library_data not provided")
         all_temps = recipe.heating_schedule.all_temps
         phase_set, reaction_lib, _ = _build_reaction_library(
-            chemical_system, all_temps, ensure_phases, metastability_cutoff
+            chemical_system, all_temps, ensure_phases, metastability_cutoff,
+            scorer=recipe.score_type,
         )
         chem_sys = chemical_system
         reaction_library_path = None

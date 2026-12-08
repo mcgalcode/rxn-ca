@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from .heating import HeatingSchedule
 from typing import Dict, List
 from ..utilities.helpers import format_chem_sys
-from ..reactions.scorers.core import TammanHuttigScoreErf, TammanHuttigScoreExponential, TammanHuttigScoreSoftplus, GibbsErfScore
+from ..reactions.scorers.core import TammanHuttigScoreErf, TammanHuttigScoreExponential, TammanHuttigScoreSoftplus, GibbsErfScore, TammanStrict, TammanHuttigStrict
 from ..reactions.scorers.diffusion import PGOScorer, DiffusionScorer
 from ..phases.solid_phase_set import process_composition_dict, process_composition_list
 
@@ -19,6 +19,8 @@ class ScoreTypes(str, Enum):
     GIBBS_ERF_SCORE = "GIBBS_ERF_SCORE"
     PGO_SCORER = "PGO_SCORER"
     DIFFUSION_SCORER = "DIFFUSION_SCORER"
+    TAMMAN_STRICT = "TAMMAN_STRICT"
+    TAMMAN_HUTTIG_STRICT = "TAMMAN_HUTTIG_STRICT"
 
 
 _SCORE_TYPE_MAP = {
@@ -28,6 +30,8 @@ _SCORE_TYPE_MAP = {
     ScoreTypes.GIBBS_ERF_SCORE: GibbsErfScore,
     ScoreTypes.PGO_SCORER: PGOScorer,
     ScoreTypes.DIFFUSION_SCORER: DiffusionScorer,
+    ScoreTypes.TAMMAN_STRICT: TammanStrict,
+    ScoreTypes.TAMMAN_HUTTIG_STRICT: TammanHuttigStrict,
 }
 
 
