@@ -37,11 +37,12 @@ def pgo_onset_temperature(melting_points, energy_per_atom: float) -> float:
 def reaction_energy_at(rxn: ComputedReaction, temp: float, entries: GibbsEntrySet = None) -> float:
     if entries is not None:
         # energies by formula from a fixed entry set: rxn's own entries (and any shift on them) are not used
+        # (the lowest polymorph at temp, as the onset model was fit)
+        at_temp = entries.get_entries_with_new_temperature(temp)
         g = {}
         for c in rxn.compositions:
             try:
-                g[c.reduced_formula] = entries.get_min_entry_by_formula(c.reduced_formula).get_new_temperature(
-                    temp).energy_per_atom
+                g[c.reduced_formula] = at_temp.get_min_entry_by_formula(c.reduced_formula).energy_per_atom
             except KeyError:
                 raise ValueError(f"no onset entry for {c.reduced_formula}") from None
         return sum(nu * c.num_atoms * g[c.reduced_formula]
@@ -57,11 +58,13 @@ def reaction_energy_at(rxn: ComputedReaction, temp: float, entries: GibbsEntrySe
 
 @cache
 def pgo_onset_entries(chemsys: str, phases: tuple = ()) -> GibbsEntrySet:
-    """The energies the onset model was fit on: MP GGA/GGA+U entries with SISSO G^delta (NIST data for gases),
-    always including phases."""
+    """The energies the onset model was fit on: MP GGA/GGA+U entries with SISSO G^delta, NIST-JANAF data, no
+    carbonate correction, observed polymorphs only (all kept, the lowest is taken at the dwell T); always including
+    phases."""
     from ..utilities.get_entries import get_entries
 
-    return get_entries(chemsys, ensure_phases=list(phases), thermo_types=["GGA_GGA+U"])
+    return get_entries(chemsys, ensure_phases=list(phases), thermo_types=["GGA_GGA+U"],
+                       exclude_theoretical_phases=True, include_polymorphs=True, apply_carbonate_correction=False)
 
 
 @cache

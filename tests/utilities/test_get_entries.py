@@ -93,8 +93,15 @@ def test_get_entries_theoretical_phases_excluded_by_default():
 # hull is built. MPRester and process_entries are stubbed.
 
 class _FakeMPRester:
-    def __init__(self, entries):
+    def __init__(self, entries, theoretical=()):
         self.entries = entries
+        theo = set(theoretical)
+
+        class _Summary:
+            def search(self, material_ids, theoretical, fields):
+                return [type("Doc", (), {"material_id": m})() for m in material_ids if m in theo]
+
+        self.materials = type("Materials", (), {"summary": _Summary()})()
 
     def __enter__(self):
         return self
@@ -107,18 +114,18 @@ class _FakeMPRester:
 
 
 class _Processed:
-    def filter_by_stability(self, cutoff):
+    def filter_by_stability(self, cutoff, include_polymorphs=False):
         return "stable entries"
 
 
-def _run(monkeypatch, entries, **kwargs):
+def _run(monkeypatch, entries, theoretical=(), **kwargs):
     seen = {}
 
     def fake_process(all_entries, *args, **kw):
         seen.update(entries=all_entries, **kw)
         return _Processed()
 
-    monkeypatch.setattr(get_entries_module, "MPRester", lambda: _FakeMPRester(entries))
+    monkeypatch.setattr(get_entries_module, "MPRester", lambda: _FakeMPRester(entries, theoretical))
     monkeypatch.setattr(get_entries_module, "process_entries", fake_process)
     out = get_entries_module.get_entries("Li-O", **kwargs)
     return out, seen
@@ -148,6 +155,22 @@ def test_no_exclusion_keeps_every_entry(monkeypatch):
     _, seen = _run(monkeypatch, entries)
 
     assert sorted(e.entry_id for e in seen["entries"]) == ["a", "b"]
+
+
+def _mp(formula, energy, mid):
+    return ComputedEntry(formula, energy, entry_id=mid, data={"material_id": mid})
+
+
+def test_theoretical_polymorphs_never_reach_the_hull(monkeypatch):
+    # TiO2: one observed and one theoretical polymorph; Ca3Co4O9-like X: theoretical only
+    entries = [_mp("TiO2", -26.9, "mp-obs"), _mp("TiO2", -27.0, "mp-theo"), _mp("Li2O2", -18.0, "mp-x")]
+
+    _, seen = _run(monkeypatch, entries, theoretical=["mp-theo", "mp-x"], exclude_theoretical_phases=True)
+    assert sorted(e.entry_id for e in seen["entries"]) == ["mp-obs"]
+
+    _, seen = _run(monkeypatch, entries, theoretical=["mp-theo", "mp-x"], exclude_theoretical_phases=True,
+                   ensure_phases=["TiO2", "Li2O2"])
+    assert sorted(e.entry_id for e in seen["entries"]) == ["mp-obs", "mp-x"]  # ensured, no observed polymorph
 
 
 def test_custom_entries_without_structures_fail_before_the_download(monkeypatch):
