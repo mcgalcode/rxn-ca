@@ -34,11 +34,18 @@ def pgo_onset_temperature(melting_points, energy_per_atom: float) -> float:
     return math.exp(PGO_B0 + PGO_B1 * t_min + PGO_B2 * t_max / t_min + PGO_B3 * energy_per_atom)
 
 
-def reaction_energy_at(rxn: ComputedReaction, temp: float, entries: GibbsEntrySet = None) -> float:
+def reaction_energy_at(rxn: ComputedReaction, temp: float, entries: GibbsEntrySet = None,
+                       moved: dict = None) -> float:
     if entries is not None:
         # energies by formula from a fixed entry set: rxn's own entries (and any shift on them) are not used
-        # (the lowest polymorph at temp, as the onset model was fit)
-        at_temp = entries.get_entries_with_new_temperature(temp)
+        # (the lowest polymorph at temp, as the onset model was fit). moved, if given, keeps entries moved to each
+        # temp, so a scorer moves them once per dwell T and not once per reaction.
+        if moved is None:
+            at_temp = entries.get_entries_with_new_temperature(temp)
+        else:
+            if temp not in moved:
+                moved[temp] = entries.get_entries_with_new_temperature(temp)
+            at_temp = moved[temp]
         g = {}
         for c in rxn.compositions:
             try:
@@ -79,12 +86,12 @@ def reference_temperatures(phase_set: SolidPhaseSet, phase: str):
 
 
 def onset_temperature(phase_set: SolidPhaseSet, rxn: ComputedReaction, gases=None, dwell_from_proxy: bool = False,
-                      entries: GibbsEntrySet = None) -> float:
+                      entries: GibbsEntrySet = None, moved: dict = None) -> float:
     gases = phase_set.gas_phases if gases is None else gases
     solids = [c.reduced_formula for c in rxn.reactants if c.reduced_formula not in gases]
     refs = [reference_temperatures(phase_set, p) for p in solids]
     t_dwell = pgo_dwell_temperature(min(r[1 if dwell_from_proxy else 0] for r in refs))
-    return pgo_onset_temperature([r[1] for r in refs], reaction_energy_at(rxn, t_dwell, entries))
+    return pgo_onset_temperature([r[1] for r in refs], reaction_energy_at(rxn, t_dwell, entries, moved))
 
 
 def onset_ratio(phase_set: SolidPhaseSet, rxn: ComputedReaction, temp: float, gases=None) -> float:
