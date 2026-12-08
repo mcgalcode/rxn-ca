@@ -22,6 +22,13 @@ from .core import (
     erf,
     pgo_score_softplus,
     scaled_linear,
+    huttig_score_exp,
+    huttig_score_softplus,
+    softplus,
+    tamman_score_exp,
+    tamman_score_softplus,
+)
+from ..onset import (
     onset_ratio,
     onset_temperature,
     pgo_dwell_temperature,
@@ -29,11 +36,6 @@ from .core import (
     pgo_reference_temperatures,
     reference_temperatures,
     reaction_energy_at,
-    huttig_score_exp,
-    huttig_score_softplus,
-    softplus,
-    tamman_score_exp,
-    tamman_score_softplus,
 )
 from .diffusion import DiffusionScorer, PGOScorer, mu_distance
 

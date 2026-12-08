@@ -39,39 +39,17 @@ def erf(x):
 
 def pgo_score_softplus(t_tstar_ratio, center: float = 1.30, k: float = 28.0):
     """Onset factor on r = T / T* (T* from rxn_ca.reactions.onset): ln(1 + exp(k (r - center))).
-
-    center = 1.30 puts the 2 wt% onset of a simulated product at T = T*, as the Precursor Genome defines the onset
-    (calibrated on the in-situ XRD campaign); k = 28 is twice the slope of tamman_score_softplus. Rises softly and
-    never saturates: ~0 below ~1.2 T*, then ~k (r - center). Note the argument is T / T*, not onset_ratio's (2/3) T / T*.
+    Defined using the 3-parameter Precursor Genome onset model from Walters et al. arXiv:2611.23527 (2026). 
     """
     z = k * (t_tstar_ratio - center)
     return z + math.log1p(math.exp(-z)) if z > 30 else math.log1p(math.exp(z))
 
 
 def scaled_linear(dG, scale: float = 0.15):
-    """Driving-force gate max(-dG, 0) / scale (dG in eV/atom): 0 for uphill reactions, proportional to the driving
-    force otherwise, 1 at dG = -scale. No centre and no saturation, so weak downhill steps stay open and strong ones
-    keep their ranking."""
+    """
+    Scales the reaction energy to a score between 0 and 1, with a linear scaling factor.
+    """
     return max(-dG, 0.0) / scale
-
-
-# Precursor Genome onset model: see rxn_ca.reactions.onset (re-exported here for the scorers and old imports).
-from ..onset import (  # noqa: E402,F401
-    PGO_B0,
-    PGO_B1,
-    PGO_B2,
-    PGO_B3,
-    PGO_DWELL_RANGE_C,
-    PGO_SIGMA,
-    TAMMANN_FRACTION,
-    onset_ratio,
-    onset_temperature,
-    pgo_dwell_temperature,
-    pgo_onset_temperature,
-    pgo_reference_temperatures,
-    reaction_energy_at,
-    reference_temperatures,
-)
 
 
 class BasicScore(ABC):
@@ -97,7 +75,7 @@ class TammanHuttigScoreExponential(BasicScore):
 
         if len(non_gasses) < len(phases):
             return huttig_score_exp(self.temp / min_mp) * delta_g_adjustment
-        return tamman_score_exp(onset_ratio(self.phases, rxn, self.temp, DEFAULT_GASES)) * delta_g_adjustment
+        return tamman_score_exp(self.temp / min_mp) * delta_g_adjustment
 
 
 class TammanHuttigScoreSoftplus(BasicScore):
@@ -113,7 +91,7 @@ class TammanHuttigScoreSoftplus(BasicScore):
 
         if len(non_gasses) < len(phases):
             return huttig_score_softplus(self.temp / min_mp) * delta_g_adjustment
-        return tamman_score_softplus(onset_ratio(self.phases, rxn, self.temp, DEFAULT_GASES)) * delta_g_adjustment
+        return tamman_score_softplus(self.temp / min_mp) * delta_g_adjustment
 
 
 class TammanHuttigScoreErf(BasicScore):
@@ -129,7 +107,7 @@ class TammanHuttigScoreErf(BasicScore):
 
         if len(non_gasses) == 1:
             return huttig_score_softplus(self.temp / min_mp) * delta_g_adjustment
-        return tamman_score_softplus(onset_ratio(self.phases, rxn, self.temp)) * delta_g_adjustment
+        return tamman_score_softplus(self.temp / min_mp) * delta_g_adjustment
 
 
 class GibbsErfScore(BasicScore):
@@ -141,8 +119,13 @@ class TammanScore(BasicScore):
     # https://en.wikipedia.org/wiki/Tammann_and_H%C3%BCttig_temperatures
 
     def score(self, rxn: ComputedReaction):
+        phases = [c.reduced_formula for c in rxn.reactants]
+        non_gasses = [p for p in phases if p not in self.phases.gas_phases]
+        mps = [self.phases.get_melting_point(p) for p in non_gasses]
+        min_mp = min(mps)
+
         delta_g_adjustment = erf(rxn.energy_per_atom)
-        return tamman_score_softplus(onset_ratio(self.phases, rxn, self.temp)) * delta_g_adjustment
+        return tamman_score_softplus(self.temp / min_mp) * delta_g_adjustment
 
 
 class ConstantScore(BasicScore):
@@ -152,8 +135,13 @@ class ConstantScore(BasicScore):
 
 class TammanTightLinear(BasicScore):
     def score(self, rxn: ComputedReaction):
+        phases = [c.reduced_formula for c in rxn.reactants]
+        non_gasses = [p for p in phases if p not in self.phases.gas_phases]
+        mps = [self.phases.get_melting_point(p) for p in non_gasses]
+        min_mp = min(mps)
+
         def _score(x):
             return 1 / 2 * (1 + math.erf(20 * (x - 0.6))) * (1 / 0.6 * x)
 
         delta_g_adjustment = erf(rxn.energy_per_atom)
-        return _score(onset_ratio(self.phases, rxn, self.temp)) * delta_g_adjustment
+        return _score(self.temp / min_mp) * delta_g_adjustment

@@ -12,8 +12,9 @@ from ...phases.gasses import DEFAULT_GASES
 from ...phases.solid_phase_set import SolidPhaseSet
 from ...utilities.transport import TransportDatabase
 from ..onset import onset_temperature, reference_temperatures
-from .core import KB, Na, BasicScore, erf, onset_ratio, pgo_score_softplus, scaled_linear, softplus, tamman_score_softplus
+from .core import KB, Na, BasicScore, erf, pgo_score_softplus, scaled_linear, softplus, tamman_score_softplus
 
+FLUX_REF_OFFSET = -0.6
 
 class DiffusionScorer(BasicScore):
     """
@@ -27,8 +28,9 @@ class DiffusionScorer(BasicScore):
         scale_factor: Scales flux contribution (default 5e12).
         chemsys: Chemical system string for transport data.
         self_diffusion: If True, use self Onsager tensor for fluxes.
-        tamman_factor: Multiplier on the onset argument (2/3) T/T* (see core.onset_ratio).
+        tamman_factor: Multiplier on T/Tm for onset factor.
         mode: How to pick chemical-potential distance between reactant domains ('min'|'max'|'mean').
+        transport_db: TransportDatabase to use instead of the default.
     """
 
     # https://arxiv.org/abs/2501.08560 (Section 4.5)
@@ -44,6 +46,7 @@ class DiffusionScorer(BasicScore):
         self_diffusion: bool = False,
         tamman_factor: float = 1.0,
         mode: str = "min",
+        transport_db: Optional[TransportDatabase] = None,
     ):
         self.phase_set = phase_set
         self.temp = temp
@@ -58,18 +61,21 @@ class DiffusionScorer(BasicScore):
         self.mode = mode
         self.tamman_factor = tamman_factor
         self.self_diffusion = self_diffusion
-        self.transport_db: TransportDatabase = TransportDatabase.from_chemsys(self.chemsys)
+        self.transport_db: TransportDatabase = transport_db if transport_db else TransportDatabase.from_chemsys(self.chemsys)
 
     def score(self, reaction: ComputedReaction):
         dG = reaction.energy_per_atom
+
+        phases = [c.reduced_formula for c in reaction.reactants]
+        non_gasses = [p for p in phases if p not in DEFAULT_GASES]
+        mps = [self.phase_set.get_melting_point(p) for p in non_gasses]
+        min_mp = np.min(mps)
 
         system_factor = (
             1 / self.precursor_size**2 / self.scale_factor / Na / KB / self.temp
         )
 
-        onset_factor = tamman_score_softplus(
-            onset_ratio(self.phase_set, reaction, self.temp, DEFAULT_GASES) * self.tamman_factor
-        )
+        onset_factor = tamman_score_softplus(self.temp / min_mp * self.tamman_factor)
 
         if dG > 0.01:
             return erf(dG) * onset_factor
@@ -129,54 +135,25 @@ class DiffusionScorer(BasicScore):
         return score if score < 20 else 20
 
 
-# log10 gap between the phase-only flux reference and the median K_D of the favourable reactions, averaged over the
-# in-situ XRD benchmark systems (13 systems, 800-1373 K, self tensor; scatter 0.4 decades).
-FLUX_REF_OFFSET = -0.6
-
-
 class PGOScorer(BasicScore):
-    """Precursor Genome onset x linear driving-force gate x relative ionic flux.
-
+    """
+    A scorer that uses the Precursor Genome onset model and the diffusion coefficients (through a relative flux term) 
+    of the species in the reaction to score the reaction. The form for this scorer is:
+    
         score = pgo_score_softplus(T / T*) x scaled_linear(dG) x (K_D / K_ref) ** alpha
 
-    Every factor depends only on the reaction and on what the scorer is built with (phase set, entries, transport
-    data, temperature), so reactions can be scored one at a time.
-
-    T*       Two or more solid reactants: Precursor Genome onset temperature (rxn_ca.reactions.onset.onset_temperature).
-             One solid reactant (decompositions, transformations): that solid's t_ref if the reference table lists it
-             (e.g. CaCO3 825 C), else its melting point.
-    K_D      flux through the product's amorphous interphase: J = L . dmu (dmu = chemical-potential distance between
-             the reactants' stability domains, `mode`), K_D = max over solid products of
-             sum_i |J_i| / n_i x coeff / sum(product coeffs), with n_i the atoms of species i per formula unit and the
-             product coefficients including gases (so routes that release more gas weigh less).
-             If a product has no transport data, the reaction's flux factor is 1.
-    K_ref    10 ** flux_ref_offset x the median, over the phase set's solids with transport data, of
-             sum_i |J_i| / n_i at unit dmu (1 eV on every element of the chemical system). It is built from the phases
-             and the transport data the scorer is given, not from the reactions. With no transport data at all the
-             flux factor is 1 (onset x gate).
-    alpha    0 drops the flux term.
-
     Args:
-        phase_set: Phase set (volumes, melting points).
-        entry_set: Gibbs entries (chemical-potential diagram at `temp`).
+        phase_set: Phase set for volumes and melting points.
+        entry_set: Gibbs entries.
         temp: Temperature (K).
-        chemsys: Chemical system for the transport data (default: the entries').
-        transport_db: TransportDatabase to use instead of TransportDatabase.from_chemsys(chemsys).
+        chemsys: Chemical system for the transport data.
+        transport_db: TransportDatabase to use instead of the default.
         transport_interpolation: interpolation of the bundled transport data when transport_db is not given
             ('arrhenius' (default) | 'nearest'; see TransportDatabase).
-        self_diffusion: Use the self (diagonal) Onsager tensor (default) or the full tensor.
-        mode: Chemical-potential distance between the reactant domains ('min' | 'max' | 'mean').
+        self_diffusion: If True, use self Onsager tensor for fluxes.
+        mode: How to pick chemical-potential distance between reactant domains ('min'|'max'|'mean').
         alpha: Power on K_D / K_ref (default 1).
         gate_scale: dG at which the gate is 1 (eV/atom, default 0.15).
-        onset_center, onset_k: pgo_score_softplus parameters (default 1.30, 28).
-        dwell_from_proxy: onset_temperature option (default True).
-        flux_ref_offset: log10 offset of K_ref (default FLUX_REF_OFFSET = -0.6, which puts K_ref at the typical K_D
-            of favourable reactions on the XRD benchmark).
-
-    The K_D form (1 / n_i, product weight with gases) was chosen on the in-situ XRD benchmark (28 runs) and the
-    Ba-Ti-O reactions of the ion-correlations paper; the paper's Eq. 7 has x V / n_i instead (with the volume per atom
-    nearly constant, the two differ by about 1 / N, N = atoms per formula unit). On the benchmark, K_ref gives the same
-    end states and onset / sequence metrics within one run as normalising by the median K_D of the reaction set.
     """
 
     def __init__(
@@ -190,11 +167,7 @@ class PGOScorer(BasicScore):
         self_diffusion: bool = True,
         mode: str = "min",
         alpha: float = 1.0,
-        gate_scale: float = 0.15,
-        onset_center: float = 1.30,
-        onset_k: float = 28.0,
-        dwell_from_proxy: bool = True,
-        flux_ref_offset: float = FLUX_REF_OFFSET,
+        gate_scale: float = 0.15
     ):
         self.phase_set = phase_set
         self.phases = phase_set
@@ -207,14 +180,10 @@ class PGOScorer(BasicScore):
         self.mode = mode
         self.alpha = alpha
         self.gate_scale = gate_scale
-        self.onset_center = onset_center
-        self.onset_k = onset_k
-        self.dwell_from_proxy = dwell_from_proxy
-        self.flux_ref_offset = flux_ref_offset
         self.flux_ref = self.flux_reference()
 
     def flux_reference(self) -> Optional[float]:
-        """K_ref (see the class docstring); None if no solid of the phase set has transport data."""
+        """K_ref for the chemical system; None if no solid of the phase set has transport data."""
         els = self.chem_pot_diagram.chemical_system.split("-")
         k = []
         for p in self.phase_set.phases:
@@ -224,10 +193,10 @@ class PGOScorer(BasicScore):
             J = self.transport_db.compute_fluxes(formula=comp.reduced_formula, temperature=float(self.temp),
                                                  mu={e: 1.0 for e in els}, self_transport=self.self_diffusion)
             k.append(sum(abs(J[sp]) / comp[sp] for sp in J if comp[sp] > 0))
-        return 10 ** self.flux_ref_offset * float(np.median(k)) if k else None
+        return 10 ** FLUX_REF_OFFSET * float(np.median(k)) if k else None
 
     def flux(self, rxn: ComputedReaction) -> float:
-        """K_D of rxn (nan if it cannot be computed or a product has no transport data)."""
+        """K_D of rxn."""
         if len(rxn.reactants) > 1:
             reac = {c.reduced_formula: v for c, v in rxn.reactant_coeffs.items()}
             prod = {c.reduced_formula: v for c, v in rxn.product_coeffs.items()}
@@ -261,14 +230,14 @@ class PGOScorer(BasicScore):
         """T* (K): the pairwise PGO model for >= 2 solid reactants, else the solid's t_ref (or melting point)."""
         solids = [c.reduced_formula for c in rxn.reactants if c.reduced_formula not in DEFAULT_GASES]
         if len(solids) >= 2:
-            return onset_temperature(self.phase_set, rxn, DEFAULT_GASES, self.dwell_from_proxy)
+            return onset_temperature(self.phase_set, rxn, DEFAULT_GASES, dwell_from_proxy=True)
         return reference_temperatures(self.phase_set, solids[0])[0]
 
     def score(self, rxn: ComputedReaction):
         gate = scaled_linear(rxn.energy_per_atom, self.gate_scale)
         if gate == 0:
             return 0.0
-        onset = pgo_score_softplus(self.temp / self.onset_temperature(rxn), self.onset_center, self.onset_k)
+        onset = pgo_score_softplus(self.temp / self.onset_temperature(rxn))
         return onset * gate * self.flux_factor(rxn)
 
 
