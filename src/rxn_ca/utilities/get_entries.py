@@ -41,8 +41,8 @@ def get_entries(chem_sys: str,
             additional_criteria={"thermo_types": thermo_types},
         )
         theoretical = set()
-        if exclude_theoretical_phases:
-            ids = sorted({str(e.data["material_id"]) for e in mp_computed_struct_entries if "material_id" in e.data})
+        ids = sorted({str(e.data["material_id"]) for e in mp_computed_struct_entries if "material_id" in e.data})
+        if exclude_theoretical_phases and ids:  # an empty material_ids is no filter: every theoretical material
             theoretical = {str(d.material_id) for d in mpr.materials.summary.search(
                 material_ids=ids, theoretical=True, fields=["material_id"])}
 
@@ -77,7 +77,5 @@ def get_entries(chem_sys: str,
         entry_set = GibbsEntrySet([_without_carbonate_correction(e) for e in entry_set],
                                   calculate_e_above_hulls=True)
 
-    stable_entries = entry_set.filter_by_stability(metastability_cutoff,
-                                                   include_polymorphs=kwargs.get("include_polymorphs", False))
-
-    return stable_entries
+    return entry_set.filter_by_stability(metastability_cutoff,
+                                         include_polymorphs=kwargs.get("include_polymorphs", False))

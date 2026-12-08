@@ -173,6 +173,15 @@ def test_theoretical_polymorphs_never_reach_the_hull(monkeypatch):
     assert sorted(e.entry_id for e in seen["entries"]) == ["mp-obs", "mp-x"]  # ensured, no observed polymorph
 
 
+def test_no_material_ids_skips_the_theoretical_query(monkeypatch):
+    # an empty material_ids is no filter in mp_api: the query would return every theoretical material
+    fake = _FakeMPRester([ComputedEntry("Li2O", -14.0, entry_id="custom")])
+    fake.materials.summary.search = lambda **kw: pytest.fail("queried every theoretical material in MP")
+    monkeypatch.setattr(get_entries_module, "MPRester", lambda: fake)
+    monkeypatch.setattr(get_entries_module, "process_entries", lambda *args, **kw: _Processed())
+    assert get_entries_module.get_entries("Li-O", exclude_theoretical_phases=True) == "stable entries"
+
+
 def test_custom_entries_without_structures_fail_before_the_download(monkeypatch):
     monkeypatch.setattr(get_entries_module, "MPRester", lambda: pytest.fail("MP was queried"))
 
