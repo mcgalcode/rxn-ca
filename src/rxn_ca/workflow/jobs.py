@@ -50,8 +50,6 @@ def _build_reaction_library(
     from rxn_ca.core.recipe import ScoreTypes, _SCORE_TYPE_MAP
     from rxn_ca.utilities.get_entries import get_entries
     from rxn_ca.phases import SolidPhaseSet
-    from rxn_ca.reactions.onset import pgo_onset_entries
-    from rxn_ca.reactions.scorers.diffusion import PGOScorer
     from rxn_ca.utilities.get_scored_rxns import get_scored_rxns
     from rxn_network.enumerators.basic import BasicEnumerator
     from rxn_network.enumerators.minimize import MinimizeGibbsEnumerator
@@ -86,16 +84,9 @@ def _build_reaction_library(
     # Compute reactions at all temperatures
     temp_rxn_mapping = rxn_set.compute_at_temperatures(temperatures)
 
-    # PGOScorer fetches its onset entries from MP when it is built, and the scorers are built in the pool's
-    # workers: fetch them once here, so the workers inherit them and every temperature uses the same energies
-    scorer_kwargs = dict(scorer_kwargs or {})
-    if score_kwargs.get("scorer_class") is PGOScorer and scorer_kwargs.get("onset_entries") is None:
-        chemsys = "-".join(sorted({el.symbol for e in entries for el in e.composition.elements}))
-        scorer_kwargs["onset_entries"] = pgo_onset_entries(chemsys, tuple(sorted(phase_set.phases)))
-
     # Score reactions
     score = dict(rxn_set=rxn_set, temps=temperatures, phase_set=phase_set,
-                 rxns_at_temps=temp_rxn_mapping, scorer_kwargs=scorer_kwargs,
+                 rxns_at_temps=temp_rxn_mapping, scorer_kwargs=scorer_kwargs or {},
                  **score_kwargs)
     try:
         reaction_lib = get_scored_rxns(parallel=True, **score)

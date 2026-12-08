@@ -78,6 +78,18 @@ def get_scored_rxns(rxn_set: ReactionSet,
     if "entry_set" in inspect.signature(scorer_class).parameters and scorer_kwargs.get("entry_set") is None:
         scorer_kwargs = {**scorer_kwargs, "entry_set": GibbsEntrySet(rxn_set.entries)}
 
+    # scorers that take onset_entries (PGOScorer) fetch them from MP when built, and a scorer is built per
+    # temperature, in the pool's workers when parallel: fetch once here, so every temperature uses the same
+    # energies and the workers inherit them instead of each querying MP
+    if ("onset_entries" in inspect.signature(scorer_class).parameters and phase_set is not None
+            and scorer_kwargs.get("onset_entries") is None):
+        from ..reactions.onset import pgo_onset_entries
+
+        es = scorer_kwargs.get("entry_set", rxn_set.entries)
+        chemsys = "-".join(sorted({el.symbol for e in es for el in e.composition.elements}))
+        scorer_kwargs = {**scorer_kwargs,
+                         "onset_entries": pgo_onset_entries(chemsys, tuple(sorted(phase_set.phases)))}
+
     if parallel:
         global _scoring_globals
 

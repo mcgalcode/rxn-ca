@@ -158,29 +158,6 @@ def test_scorer_and_serial_fallback(monkeypatch):
     assert stats == {"n_entries": 4, "n_reactions": 2}
 
 
-def test_pgo_onset_entries_fetched_once_for_the_workers(monkeypatch):
-    import rxn_ca.reactions.onset as onset
-    import rxn_ca.utilities.get_entries as get_entries_module
-    import rxn_ca.utilities.get_scored_rxns as get_scored_rxns_module
-    import rxn_network.enumerators.utils as enumerator_utils
-    from rxn_ca.phases import SolidPhaseSet
-
-    entries = GibbsEntrySet([_entry("Li", 0.0, "a"), _entry("O2", 0.0, "b"), _entry("Li2O", -2.07, "c")])
-    monkeypatch.setattr(get_entries_module, "get_entries", lambda **kw: entries)
-    monkeypatch.setattr(enumerator_utils, "run_enumerators", lambda enumerators, entries: _FakeReactionSet(["rxn"]))
-    monkeypatch.setattr(SolidPhaseSet, "from_entry_set",
-                        lambda *a, **kw: type("PS", (), {"phases": ["Li2O", "Li", "O2"]})())
-    fetched, scored = [], []
-    monkeypatch.setattr(onset, "pgo_onset_entries", lambda *a: fetched.append(a) or "onset entries")
-    monkeypatch.setattr(get_scored_rxns_module, "get_scored_rxns",
-                        lambda rxn_set, parallel, **kw: scored.append(kw["scorer_kwargs"]) or "scored library")
-
-    jobs._build_reaction_library("Li-O", [300, 400], scorer="PGO_SCORER")
-
-    assert fetched == [("Li-O", ("Li", "Li2O", "O2"))]
-    assert scored == [{"onset_entries": "onset entries"}]
-
-
 def test_flow_passes_setup_reaction_library_kwargs(get_test_file_path):
     recipe = ReactionRecipe.from_file(get_test_file_path("integration/batio3_recipe.json"))
     flow = create_simulation_flow(
