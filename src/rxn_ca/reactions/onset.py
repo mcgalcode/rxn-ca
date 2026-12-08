@@ -6,6 +6,7 @@ import math
 from functools import cache
 from importlib.resources import files
 
+from rxn_network.entries.entry_set import GibbsEntrySet
 from rxn_network.reactions.computed import ComputedReaction
 
 from ..phases.solid_phase_set import SolidPhaseSet, process_composition
@@ -33,7 +34,18 @@ def pgo_onset_temperature(melting_points, energy_per_atom: float) -> float:
     return math.exp(PGO_B0 + PGO_B1 * t_min + PGO_B2 * t_max / t_min + PGO_B3 * energy_per_atom)
 
 
-def reaction_energy_at(rxn: ComputedReaction, temp: float) -> float:
+def reaction_energy_at(rxn: ComputedReaction, temp: float, entries: GibbsEntrySet = None) -> float:
+    if entries is not None:
+        # energies by formula from a fixed entry set: rxn's own entries (and any shift on them) are not used
+        g = {}
+        for c in rxn.compositions:
+            try:
+                g[c.reduced_formula] = entries.get_min_entry_by_formula(c.reduced_formula).get_new_temperature(
+                    temp).energy_per_atom
+            except KeyError:
+                raise ValueError(f"no onset entry for {c.reduced_formula}") from None
+        return sum(nu * c.num_atoms * g[c.reduced_formula]
+                   for c, nu in zip(rxn.compositions, rxn.coefficients)) / rxn.num_atoms
     missing = [e.composition.reduced_formula for e in rxn.entries if not hasattr(e, "get_new_temperature")]
     if missing:
         raise ValueError(f"cannot evaluate the reaction energy at {temp:.0f} K: entries for {missing} have no "
@@ -41,6 +53,15 @@ def reaction_energy_at(rxn: ComputedReaction, temp: float) -> float:
     moved = ComputedReaction([e.get_new_temperature(temp) for e in rxn.entries], rxn.coefficients)
     shift = rxn.energy_per_atom - rxn.energy / rxn.num_atoms
     return moved.energy_per_atom + shift
+
+
+@cache
+def pgo_onset_entries(chemsys: str, phases: tuple = ()) -> GibbsEntrySet:
+    """The energies the onset model was fit on: MP GGA/GGA+U entries with SISSO G^delta (NIST data for gases),
+    always including phases."""
+    from ..utilities.get_entries import get_entries
+
+    return get_entries(chemsys, ensure_phases=list(phases), thermo_types=["GGA_GGA+U"])
 
 
 @cache
@@ -54,12 +75,13 @@ def reference_temperatures(phase_set: SolidPhaseSet, phase: str):
     return ref if ref is not None else (phase_set.get_melting_point(phase),) * 2
 
 
-def onset_temperature(phase_set: SolidPhaseSet, rxn: ComputedReaction, gases=None, dwell_from_proxy: bool = False) -> float:
+def onset_temperature(phase_set: SolidPhaseSet, rxn: ComputedReaction, gases=None, dwell_from_proxy: bool = False,
+                      entries: GibbsEntrySet = None) -> float:
     gases = phase_set.gas_phases if gases is None else gases
     solids = [c.reduced_formula for c in rxn.reactants if c.reduced_formula not in gases]
     refs = [reference_temperatures(phase_set, p) for p in solids]
     t_dwell = pgo_dwell_temperature(min(r[1 if dwell_from_proxy else 0] for r in refs))
-    return pgo_onset_temperature([r[1] for r in refs], reaction_energy_at(rxn, t_dwell))
+    return pgo_onset_temperature([r[1] for r in refs], reaction_energy_at(rxn, t_dwell, entries))
 
 
 def onset_ratio(phase_set: SolidPhaseSet, rxn: ComputedReaction, temp: float, gases=None) -> float:
@@ -77,6 +99,7 @@ __all__ = [
     "onset_ratio",
     "onset_temperature",
     "pgo_dwell_temperature",
+    "pgo_onset_entries",
     "pgo_onset_temperature",
     "pgo_reference_temperatures",
     "reaction_energy_at",

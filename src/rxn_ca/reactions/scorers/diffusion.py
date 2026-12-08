@@ -11,7 +11,7 @@ from rxn_network.thermo.chempot_diagram import ChemicalPotentialDiagram
 from ...phases.gasses import DEFAULT_GASES
 from ...phases.solid_phase_set import SolidPhaseSet
 from ...utilities.transport import TransportDatabase
-from ..onset import onset_temperature, reference_temperatures
+from ..onset import onset_temperature, pgo_onset_entries, reference_temperatures
 from .core import KB, Na, BasicScore, erf, pgo_score_softplus, scaled_linear, softplus, tamman_score_softplus
 
 FLUX_REF_OFFSET = -0.6
@@ -142,10 +142,15 @@ class PGOScorer(BasicScore):
     
         score = pgo_score_softplus(T / T*) x scaled_linear(dG) x (K_D / K_ref) ** alpha
 
+    T* is fixed per reaction: its reaction energy comes from onset_entries (the GGA/GGA+U + SISSO energies the onset
+    model was fit on), never from the library's thermal model or an energy perturbation of the reaction.
+
     Args:
         phase_set: Phase set for volumes and melting points.
-        entry_set: Gibbs entries.
+        entry_set: Gibbs entries of the library's thermal model (chemical potentials for the flux term).
         temp: Temperature (K).
+        onset_entries: Entries for the onset model's reaction energy (default: pgo_onset_entries for the chemical
+            system, fetched from MP).
         chemsys: Chemical system for the transport data.
         transport_db: TransportDatabase to use instead of the default.
         transport_interpolation: interpolation of the bundled transport data when transport_db is not given
@@ -167,7 +172,8 @@ class PGOScorer(BasicScore):
         self_diffusion: bool = True,
         mode: str = "min",
         alpha: float = 1.0,
-        gate_scale: float = 0.15
+        gate_scale: float = 0.15,
+        onset_entries: Optional[GibbsEntrySet] = None,
     ):
         self.phase_set = phase_set
         self.phases = phase_set
@@ -181,6 +187,9 @@ class PGOScorer(BasicScore):
         self.alpha = alpha
         self.gate_scale = gate_scale
         self.flux_ref = self.flux_reference()
+        self.onset_entries = (onset_entries if onset_entries is not None else pgo_onset_entries(
+            "-".join(sorted({el.symbol for e in entry_set for el in e.composition.elements})),
+            tuple(sorted(phase_set.phases))))
 
     def flux_reference(self) -> Optional[float]:
         """K_ref for the chemical system; None if no solid of the phase set has transport data."""
@@ -230,7 +239,8 @@ class PGOScorer(BasicScore):
         """T* (K): the pairwise PGO model for >= 2 solid reactants, else the solid's t_ref (or melting point)."""
         solids = [c.reduced_formula for c in rxn.reactants if c.reduced_formula not in DEFAULT_GASES]
         if len(solids) >= 2:
-            return onset_temperature(self.phase_set, rxn, DEFAULT_GASES, dwell_from_proxy=True)
+            return onset_temperature(self.phase_set, rxn, DEFAULT_GASES, dwell_from_proxy=True,
+                                     entries=self.onset_entries)
         return reference_temperatures(self.phase_set, solids[0])[0]
 
     def score(self, rxn: ComputedReaction):

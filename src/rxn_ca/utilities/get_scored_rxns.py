@@ -1,3 +1,4 @@
+from rxn_network.entries.entry_set import GibbsEntrySet
 from rxn_network.reactions.reaction_set import ReactionSet
 
 from ..core import HeatingSchedule
@@ -8,6 +9,7 @@ from ..reactions.scorers.core import BasicScore, TammanScore
 
 from typing import List
 
+import inspect
 import multiprocessing as mp
 
 _scoring_globals = {}
@@ -71,6 +73,10 @@ def get_scored_rxns(rxn_set: ReactionSet,
 
     if rxns_at_temps is not None:
         rxns_at_temps = {int(t): r for t, r in rxns_at_temps.items() }
+
+    # scorers that take an entry_set get the reactions' own entries (the library's thermal model) unless given one
+    if "entry_set" in inspect.signature(scorer_class).parameters and scorer_kwargs.get("entry_set") is None:
+        scorer_kwargs = {**scorer_kwargs, "entry_set": GibbsEntrySet(rxn_set.entries)}
 
     if parallel:
         global _scoring_globals
