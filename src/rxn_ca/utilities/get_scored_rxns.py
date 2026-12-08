@@ -79,9 +79,7 @@ def get_scored_rxns(rxn_set: ReactionSet,
         _scoring_globals['phase_set'] = phase_set
         _scoring_globals['base_rxns'] = rxn_set
         _scoring_globals['scorer_kwargs'] = scorer_kwargs
-
-        if rxns_at_temps is not None:
-            _scoring_globals['rxns_at_tmps'] = rxns_at_temps
+        _scoring_globals['rxns_at_tmps'] = rxns_at_temps  # None clears an earlier call's
 
         with mp.get_context('fork').Pool(mp.cpu_count()) as pool:
             results = pool.map(fn, temps_to_score)
