@@ -67,7 +67,7 @@ def test_reaction_energy_missing_formula():
         reaction_energy_at(_rxn(), 873.15, entries)
 
 
-def test_moved_dict_moves_the_entries_once_per_temperature(monkeypatch):
+def test_entries_at_temps_moves_the_entries_once_per_temperature(monkeypatch):
     entries = GibbsEntrySet([_entry("SrO", -3.0, "a"), _entry("TiO2", -3.2, "b"), _entry("SrTiO3", -3.5, "c")])
     calls = []
     original = GibbsEntrySet.get_entries_with_new_temperature
@@ -78,22 +78,22 @@ def test_moved_dict_moves_the_entries_once_per_temperature(monkeypatch):
 
     monkeypatch.setattr(GibbsEntrySet, "get_entries_with_new_temperature", counting)
 
-    moved = {}
+    entries_at_temps = {}
     without_cache = reaction_energy_at(_rxn(), 873.15, entries)
     for _ in range(3):
-        assert reaction_energy_at(_rxn(), 873.15, entries, moved) == pytest.approx(without_cache)
-    reaction_energy_at(_rxn(), 973.15, entries, moved)
+        assert reaction_energy_at(_rxn(), 873.15, entries, entries_at_temps) == pytest.approx(without_cache)
+    reaction_energy_at(_rxn(), 973.15, entries, entries_at_temps)
 
     # one move per temperature with the dict (plus the uncached call), not one per reaction
     assert calls == [873.15, 873.15, 973.15]
-    assert sorted(moved) == [873.15, 973.15]
+    assert sorted(entries_at_temps) == [873.15, 973.15]
 
 
-def test_onset_temperature_passes_the_moved_dict(monkeypatch):
+def test_onset_temperature_passes_entries_at_temps(monkeypatch):
     seen = {}
 
-    def fake_energy(rxn, temp, entries=None, moved=None):
-        seen.update(temp=temp, moved=moved)
+    def fake_energy(rxn, temp, entries=None, entries_at_temps=None):
+        seen.update(temp=temp, entries_at_temps=entries_at_temps)
         return -0.25
 
     monkeypatch.setattr(onset, "reaction_energy_at", fake_energy)
@@ -102,10 +102,10 @@ def test_onset_temperature_passes_the_moved_dict(monkeypatch):
 
     rxn = ComputedReaction.balance([_entry("SrCO3", -3.4, "r1"), _entry("TiO2", -3.2, "r2")],
                                    [_entry("SrTiO3", -3.5, "p1"), _entry("CO2", -1.0, "p2")])
-    moved = {}
-    t = onset.onset_temperature(None, rxn, gases=["CO2", "O2"], dwell_from_proxy=True, moved=moved)
+    entries_at_temps = {}
+    t = onset.onset_temperature(None, rxn, gases=["CO2", "O2"], dwell_from_proxy=True, entries_at_temps=entries_at_temps)
 
     t_mins = [refs[Composition(f).reduced_formula][1] for f in ("SrCO3", "TiO2")]
-    assert seen["moved"] is moved
+    assert seen["entries_at_temps"] is entries_at_temps
     assert seen["temp"] == pgo_dwell_temperature(min(t_mins))
     assert t == pytest.approx(pgo_onset_temperature(t_mins, -0.25))

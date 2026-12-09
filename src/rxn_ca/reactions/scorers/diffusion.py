@@ -190,7 +190,7 @@ class PGOScorer(BasicScore):
         self.onset_entries = (onset_entries if onset_entries is not None else pgo_onset_entries(
             "-".join(sorted({el.symbol for e in entry_set for el in e.composition.elements})),
             tuple(sorted(phase_set.phases))))
-        self._onset_moved = {}  # onset_entries moved to each dwell temperature, filled as reactions are scored
+        self._onset_entries_at_temps = {}
 
     def flux_reference(self) -> Optional[float]:
         """K_ref for the chemical system; None if no solid of the phase set has transport data."""
@@ -241,7 +241,7 @@ class PGOScorer(BasicScore):
         solids = [c.reduced_formula for c in rxn.reactants if c.reduced_formula not in DEFAULT_GASES]
         if len(solids) >= 2:
             return onset_temperature(self.phase_set, rxn, DEFAULT_GASES, dwell_from_proxy=True,
-                                     entries=self.onset_entries, moved=self._onset_moved)
+                                     entries=self.onset_entries, entries_at_temps=self._onset_entries_at_temps)
         return reference_temperatures(self.phase_set, solids[0])[0]
 
     def score(self, rxn: ComputedReaction):
