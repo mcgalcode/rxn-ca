@@ -53,3 +53,32 @@ def test_parallel_call_does_not_reuse_an_earlier_calls_reactions():
                           parallel=True)
 
     assert [sorted(r.reactants) for r in lib.get_rxns_at_temp(300).reactions] == [["Na", "Na2O2"]]
+
+
+class _OnsetScore(BasicScore):
+    """Stand-in for PGOScorer: takes entry_set and onset_entries, scores with the onset entries it was given."""
+
+    def __init__(self, phase_set, temp=None, entry_set=None, onset_entries=None):
+        super().__init__(phase_set, temp)
+        self.onset_entries = onset_entries
+
+    def score(self, rxn):
+        return self.onset_entries
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_onset_entries_fetched_once_and_shared(parallel, monkeypatch):
+    # the scorers are built per temperature (in the pool's workers when parallel), and PGOScorer would fetch
+    # its onset entries from MP in each: get_scored_rxns fetches once and every scorer gets the same ones
+    import rxn_ca.reactions.onset as onset
+
+    calls = []
+    monkeypatch.setattr(onset, "pgo_onset_entries",
+                        lambda chemsys, phases: calls.append((chemsys, phases)) or 0.25)
+
+    lib = get_scored_rxns(_rxn_set("Li"), temps=[300, 400], scorer_class=_OnsetScore,
+                          phase_set=_phases("Li"), parallel=parallel)
+
+    assert calls == [("Li-O", ("Li", "Li2O", "Li2O2"))]
+    for t in (300, 400):  # the fetched onset entries reached the scorer at every temperature
+        assert [r.competitiveness for r in lib.get_rxns_at_temp(t).reactions] == [0.25]

@@ -114,7 +114,7 @@ class _FakeMPRester:
 
 
 class _Processed:
-    def filter_by_stability(self, cutoff):
+    def filter_by_stability(self, cutoff, include_polymorphs=False):
         return "stable entries"
 
 

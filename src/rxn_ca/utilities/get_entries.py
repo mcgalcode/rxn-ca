@@ -1,3 +1,4 @@
+from rxn_network.entries.corrections import CarbonateCorrection
 from rxn_network.entries.entry_set import GibbsEntrySet
 from rxn_network.entries.utils import process_entries
 from mp_api.client import MPRester
@@ -7,6 +8,15 @@ from pymatgen.entries.computed_entries import ComputedStructureEntry
 
 from typing import List
 
+
+def _without_carbonate_correction(entry):
+    adj = [a for a in entry.energy_adjustments if not isinstance(a, CarbonateCorrection)]
+    if len(adj) == len(entry.energy_adjustments):
+        return entry
+    d = entry.as_dict()
+    d["energy_adjustments"] = [a.as_dict() for a in adj]
+    return type(entry).from_dict(d)
+
 def get_entries(chem_sys: str,
                 metastability_cutoff: float = 0.1,
                 ensure_phases: List[str] = [],
@@ -15,6 +25,7 @@ def get_entries(chem_sys: str,
                 filter_at_temperature: int = 300,
                 exclude_theoretical_phases: bool = False,
                 exclude_phases: List[str] = [],
+                apply_carbonate_correction: bool = True,
                 **kwargs) -> GibbsEntrySet:
     # Note: custom entries should be retrieved from MP using the
     # additional_criteria={"thermo_types": ["GGA_GGA+U"]} option
@@ -61,4 +72,10 @@ def get_entries(chem_sys: str,
         **kwargs
     )
 
-    return entry_set.filter_by_stability(metastability_cutoff)
+    if not apply_carbonate_correction:
+        # process_entries always applies rxn-network's carbonate correction; strip it
+        entry_set = GibbsEntrySet([_without_carbonate_correction(e) for e in entry_set],
+                                  calculate_e_above_hulls=True)
+
+    return entry_set.filter_by_stability(metastability_cutoff,
+                                         include_polymorphs=kwargs.get("include_polymorphs", False))

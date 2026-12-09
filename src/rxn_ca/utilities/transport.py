@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import warnings
 from pathlib import Path
@@ -206,11 +207,25 @@ class TransportDatabase:
 
     Supports ingestion of docs from JSON files, nearest-temperature lookup,
     aggregation of duplicate (formula, T) entries, validation, and flux computation.
+
+    interpolation: how get_doc handles a temperature between (or outside) the computed ones.
+        "nearest"    the doc at the nearest computed temperature (default).
+        "arrhenius"  the nearest doc with each diagonal term of its self tensor replaced by an Arrhenius fit
+                     ln L_ii = a - b / T over all computed temperatures of that phase (positive values only; a
+                     species with fewer than 2 usable temperatures keeps the nearest value). The full and
+                     distinct tensors are left as they are. Smooth in T and extrapolates below the lowest MD
+                     temperature along the fitted activation energy instead of holding its value.
     """
 
-    def __init__(self) -> None:
+    INTERPOLATIONS = ("nearest", "arrhenius")
+
+    def __init__(self, interpolation: str = "nearest") -> None:
+        if interpolation not in self.INTERPOLATIONS:
+            raise ValueError(f"interpolation must be one of {self.INTERPOLATIONS}, got {interpolation!r}")
+        self.interpolation = interpolation
         self._docs: list[TransportDoc] = []
         self._available_formulas: set[str] = set()
+        self._arrhenius_fits: dict = {}
 
     @property
     def docs(self) -> list[TransportDoc]:
@@ -229,13 +244,28 @@ class TransportDatabase:
             docs = list(docs)
             self._docs.extend(docs)
             self._available_formulas.update(d.reduced_formula for d in docs)
+        self._arrhenius_fits = {}
 
     def get_doc(self, formula: str, temperature: float) -> TransportDoc:
         """
-        Return the TransportDoc for (formula, temperature).
-        Uses nearest-temperature lookup if an exact match is not found.
-        Aggregates by averaging if multiple docs match the same (formula, T).
+        Return the TransportDoc for (formula, temperature), following self.interpolation (see the class
+        docstring). Duplicate (formula, T) docs are averaged.
         """
+        doc = self._nearest_doc(formula, temperature)
+        if self.interpolation == "nearest" or doc.L_tensor_self is None:
+            return doc
+        fit = self.arrhenius_fit(formula)
+        if not fit:
+            return doc
+        Ls = np.array(doc.L_tensor_self, float)
+        for i, (a, b) in fit.items():
+            Ls[i, i] = float(np.exp(a + b / float(temperature)))
+        new = copy.copy(doc)
+        object.__setattr__(new, "L_tensor_self", Ls)
+        return new
+
+    def _nearest_doc(self, formula: str, temperature: float) -> TransportDoc:
+        """The doc at the nearest computed temperature (averaged over duplicates)."""
         rf = _canonical_formula(formula)
         t = float(temperature)
         candidates = [d for d in self._docs if d.reduced_formula == rf]
@@ -249,6 +279,27 @@ class TransportDatabase:
         )
         closest = [d for d in candidates if float(d.temperature) == closest_T]
         return _aggregate_docs(closest) if len(closest) > 1 else closest[0]
+
+    def arrhenius_fit(self, formula: str) -> dict:
+        """species index -> (a, b) of ln L_ii = a + b / T for the self tensor of formula (b = -E_a / k_B), from the
+        mean self tensor at each computed temperature; species with < 2 positive values are left out."""
+        rf = _canonical_formula(formula)
+        if rf not in self._arrhenius_fits:
+            by_T: dict = {}
+            for d in self._docs:
+                if d.reduced_formula == rf and d.L_tensor_self is not None:
+                    by_T.setdefault(float(d.temperature), []).append(np.diag(np.asarray(d.L_tensor_self, float)))
+            fit = {}
+            if by_T:
+                Ts = sorted(by_T)
+                diag = np.array([np.mean(by_T[t], axis=0) for t in Ts])
+                for i in range(diag.shape[1]):
+                    ok = diag[:, i] > 0
+                    if ok.sum() >= 2:
+                        slope, icpt = np.polyfit(1.0 / np.array(Ts)[ok], np.log(diag[ok, i]), 1)
+                        fit[i] = (float(icpt), float(slope))
+            self._arrhenius_fits[rf] = fit
+        return self._arrhenius_fits[rf]
 
     def validate(self) -> list[str]:
         """
@@ -308,7 +359,7 @@ class TransportDatabase:
         return db
 
     @classmethod
-    def from_chemsys(cls, chemsys: str | list[str]) -> "TransportDatabase":
+    def from_chemsys(cls, chemsys: str | list[str], interpolation: str = "nearest") -> "TransportDatabase":
         """
         Build a TransportDatabase by loading all JSON files in the bundled
         transport_db/ directory whose chemsys element set matches the requested one.
@@ -325,7 +376,7 @@ class TransportDatabase:
         transport_dir = Path(
             str(files("rxn_ca.phases").joinpath("transport_db"))
         )
-        db = cls()
+        db = cls(interpolation=interpolation)
         for json_path in sorted(transport_dir.glob("*.json")):
             file_chemsys = _chemsys_from_filename(json_path.stem)
             if frozenset(file_chemsys.split("-")) <= target_els:
